@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>balanced transport match</title>
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #FF9800;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #ui-layer {
+            text-align: center;
+            padding: 10px;
+            background: white;
+            width: 100%;
+            border-bottom: 5px solid #333;
+            z-index: 100;
+            box-sizing: border-box;
+        }
+
+        #fuel-container {
+            width: 60%;
+            height: 25px;
+            background: #eee;
+            border-radius: 15px;
+            margin: 8px auto;
+            border: 3px solid #333;
+            overflow: hidden;
+        }
+
+        #fuel-bar {
+            width: 100%;
+            height: 100%;
+            background: #4CAF50;
+        }
+
+        #game-canvas {
+            position: relative;
+            width: 95vw;
+            height: 70vh;
+            background: #81D4FA;
+            border: 6px solid #fff;
+            border-radius: 25px;
+            margin-top: 15px;
+            overflow: hidden;
+            background-image: linear-gradient(to bottom, #81D4FA 75%, #4CAF50 75%, #4CAF50 100%);
+        }
+
+        .target-tag {
+            position: absolute;
+            padding: 10px 20px;
+            background: white;
+            color: #1A237E;
+            border-radius: 15px;
+            font-weight: bold;
+            border: 4px solid #1A237E;
+            z-index: 5;
+            font-size: 1.2rem; 
+            text-transform: lowercase;
+            white-space: nowrap;
+            box-shadow: 0 5px 0 #1A237E;
+            pointer-events: none; /* Khóa tương tác của nhãn chữ */
+            transform: translate(0, 0);
+        }
+
+        .vehicle-emoji {
+            position: absolute;
+            font-size: 65px; 
+            cursor: grab;
+            z-index: 20;
+            filter: drop-shadow(0 5px 3px rgba(0,0,0,0.2));
+            touch-action: none;
+            transform: translate(-32.5px, -32.5px); /* căn giữa tâm khi kéo thả */
+            line-height: 1;
+        }
+
+        /* Khóa pointer khi đang bị kéo để tránh lỗi trên moblie */
+        .vehicle-emoji[data-drag="true"] {
+            pointer-events: none;
+            cursor: grabbing;
+        }
+
+        #status-text { 
+            font-size: 20px; 
+            font-weight: bold; 
+            color: #333; 
+            text-transform: lowercase;
+        }
+
+        .btn {
+            padding: 12px 30px;
+            font-size: 18px;
+            cursor: pointer;
+            border-radius: 30px;
+            border: none;
+            color: white;
+            font-weight: bold;
+            margin: 5px;
+            background: #E91E63;
+            text-transform: lowercase;
+            box-shadow: 0 4px 0 #b0114b;
+        }
+        
+        .btn:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px 0 #b0114b;
+        }
+
+        #overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            z-index: 500;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+        }
+
+        #over-msg {
+            font-size: 50px;
+            text-transform: lowercase;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="status-text">matched: <span id="count">0</span>/14 | fuel</div>
+        <div id="fuel-container"><div id="fuel-bar"></div></div>
+        <button id="start-btn" class="btn" onclick="startGame()">▶ start game</button>
+    </div>
+
+    <div id="game-canvas"></div>
+
+    <div id="overlay">
+        <h1 id="over-msg"></h1>
+        <button class="btn" style="background:#2196F3; box-shadow: 0 4px 0 #0d6aad;" onclick="location.reload()">try again</button>
+    </div>
+
+    <script>
+        const items = [
+            { n: "bike", e: "🚲" }, { n: "bus", e: "🚌" }, { n: "car", e: "🚗" },
+            { n: "mrt", e: "🚇" }, { n: "plane", e: "✈️" }, { n: "scooter", e: "🛵" },
+            { n: "taxi", e: "🚕" }, { n: "train", e: "🚆" }, { n: "boat", e: "🚤" },
+            { n: "ferry", e: "⛴️" }, { n: "truck", e: "🚚" }, { n: "motorcycle", e: "🏍️" },
+            { n: "helicopter", e: "🚁" }, { n: "cable car", e: "🚠" }
+        ];
+
+        let score = 0, fuel = 100, gameActive = false;
+        let audioCtx = null;
+        let currentDraggedEmoji = null; // Biến lưu Emoji đang được kéo
+        const canvas = document.getElementById('game-canvas');
+
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        function playBeep(freq, type, dur) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            g.gain.setValueAtTime(0.08, audioCtx.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + dur);
+            osc.connect(g); g.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + dur);
+        }
+
+        function startGame() {
+            if(gameActive) return;
+            initAudio(); // Đảm bảo khởi tạo AudioContext trước khi bắt đầu
+            gameActive = true;
+            document.getElementById('start-btn').style.display = 'none';
+            
+            // Background Melody
+            const notes = [261.63, 329.63, 392.00, 349.23];
+            let step = 0;
+            const melodyInterval = setInterval(() => { 
+                if(gameActive) {
+                    playBeep(notes[step % 4], 'sine', 0.4); 
+                    step++;
+                } else {
+                    clearInterval(melodyInterval);
+                }
+            }, 900);
+
+            // Fuel Logic 
+            const drain = setInterval(() => {
+                if(!gameActive) { clearInterval(drain); return; }
+                fuel -= 0.15;
+                if (fuel < 0) fuel = 0;
+                document.getElementById('fuel-bar').style.width = fuel + "%";
+                if(fuel <= 0) endGame(false);
+            }, 100);
+
+            items.forEach(item => spawn(item));
+        }
+
+        function spawn(item) {
+            const tag = document.createElement('div');
+            tag.className = 'target-tag'; 
+            tag.innerText = item.n;
+            canvas.appendChild(tag);
+
+            const v = document.createElement('div');
+            v.className = 'vehicle-emoji'; 
+            v.innerText = item.e;
+            canvas.appendChild(v);
+
+            let arenaW = canvas.offsetWidth;
+            let arenaH = canvas.offsetHeight;
+            
+            let tx = Math.random() * (arenaW - tag.offsetWidth - 20) + 10;
+            let ty = Math.random() * (arenaH - tag.offsetHeight - 20) + 10;
+            let tdx = (Math.random() - 0.5) * 2;
+            let tdy = (Math.random() - 0.5) * 2;
+
+            let vx = Math.random() * (arenaW - 80) + 40;
+            let vy = Math.random() * (arenaH - 80) + 40;
+            let vdx = (Math.random() - 0.5) * 3;
+            let vdy = (Math.random() - 0.5) * 3;
+
+            tag.style.left = tx + 'px'; tag.style.top = ty + 'px';
+            v.style.left = vx + 'px'; v.style.top = vy + 'px';
+
+            function animate() {
+                if(!gameActive) return;
+                
+                arenaW = canvas.offsetWidth;
+                arenaH = canvas.offsetHeight;
+
+                if(!tag.dataset.done) {
+                    tx += tdx; ty += tdy;
+                    if(tx <= 0 || tx >= arenaW - tag.offsetWidth) tdx *= -1;
+                    if(ty <= 0 || ty >= arenaH - tag.offsetHeight) tdy *= -1;
+                    tag.style.left = tx + 'px'; tag.style.top = ty + 'px';
+                }
+                
+                if(v.dataset.drag !== "true" && !v.dataset.done) {
+                    vx += vdx; vy += vdy;
+                    if(vx <= 32.5 || vx >= arenaW - 32.5) vdx *= -1;
+                    if(vy <= 32.5 || vy >= arenaH - 32.5) vdy *= -1;
+                    v.style.left = vx + 'px'; v.style.top = vy + 'px';
+                }
+                
+                requestAnimationFrame(animate);
+            }
+            requestAnimationFrame(animate);
+
+            // Hàm xử lý sự kiện
+            const onStart = (e) => {
+                if(v.dataset.done || !gameActive || currentDraggedEmoji) return;
+                v.dataset.drag = "true";
+                v.style.zIndex = "1000";
+                currentDraggedEmoji = v; // Gán Emoji đang được kéo
+                moveAt(e);
+            };
+
+            const moveAt = (e) => {
+                if(!currentDraggedEmoji) return;
+                let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                let r = canvas.getBoundingClientRect();
+                
+                vx = clientX - r.left;
+                vy = clientY - r.top;
+                
+                v.style.left = vx + 'px';
+                v.style.top = vy + 'px';
+            };
+
+            const onMove = (e) => {
+                if(v.dataset.drag !== "true") return;
+                moveAt(e);
+                if(e.cancelable) e.preventDefault();
+            };
+
+            const onEnd = () => {
+                if(v.dataset.drag !== "true") return;
+                v.dataset.drag = "false";
+                v.style.zIndex = "20";
+                currentDraggedEmoji = null; // Giải phóng biến lưu Emoji
+
+                const vR = v.getBoundingClientRect();
+                const tR = tag.getBoundingClientRect();
+
+                if(!(vR.right < tR.left || vR.left > tR.right || vR.bottom < tR.top || vR.top > tR.bottom)) {
+                    v.dataset.done = "true"; tag.dataset.done = "true";
+                    v.style.display = "none"; 
+                    tag.style.background = "#4CAF50";
+                    tag.style.color = "white"; 
+                    tag.style.borderColor = "#2E7D32";
+                    tag.style.boxShadow = "0 5px 0 #2E7D32";
+                    tag.innerHTML = "✅ " + item.n;
+                    
+                    playBeep(800, 'sine', 0.2);
+                    setTimeout(() => playBeep(1200, 'sine', 0.2), 100);
+
+                    score++;
+                    fuel = Math.min(100, fuel + 15);
+                    document.getElementById('fuel-bar').style.width = fuel + "%";
+                    document.getElementById('count').innerText = score;
+                    
+                    if(score === items.length) endGame(true);
+                } else {
+                    playBeep(1200, 'sine', 0.05);
+                    playBeep(120, 'sawtooth', 0.35);
+                }
+            };
+
+            // Gắn sự kiện
+            v.addEventListener('mousedown', onStart);
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onEnd);
+
+            v.addEventListener('touchstart', onStart, {passive: false});
+            window.addEventListener('touchmove', onMove, {passive: false});
+            window.addEventListener('touchend', onEnd);
+        }
+
+        function endGame(win) {
+            gameActive = false;
+            const screen = document.getElementById('overlay');
+            screen.style.display = 'flex';
+            const msg = document.getElementById('over-msg');
+            
+            if(win) {
+                msg.innerText = "well done! you win!";
+                msg.style.color = "#4CAF50";
+                playBeep(400, 'sine', 0.1); playBeep(600, 'sine', 0.1); playBeep(900, 'sine', 0.4);
+            } else {
+                msg.innerText = "out of fuel!";
+                msg.style.color = "#F44336";
+                playBeep(150, 'sawtooth', 0.6);
+            }
+        }
+    </script>
+</body>
+</html>
